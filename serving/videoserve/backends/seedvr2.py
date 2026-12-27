@@ -23,6 +23,26 @@ def batch_frames(pixels: int, low_memory: bool) -> int:
     return max(5, (frames // 2 - 1) // 4 * 4 + 1) if low_memory else frames
 
 
+def pad_with_edges(divisible_crop) -> None:
+    """Fill the frame up to a multiple of 16 with its own last rows and columns.
+
+    Upstream fills it up with black and cuts that off after decoding. By then the black has spread:
+    at 1080 lines the last line came out nearly black, and about 15 above it were too bright.
+    """
+    import torch
+
+    def pad(self, image):
+        if not isinstance(image, torch.Tensor):
+            return original(self, image)
+        height, width = image.shape[-2:]
+        rows = torch.arange(height + -height % self.height_factor, device=image.device).clamp(max=height - 1)
+        columns = torch.arange(width + -width % self.width_factor, device=image.device).clamp(max=width - 1)
+        return image[..., rows, :][..., columns]
+
+    original = divisible_crop.DivisiblePad.__call__
+    divisible_crop.DivisiblePad.__call__ = pad
+
+
 class SeedVR2(Upscaler):
     def load(self) -> None:
         self.check_weights()
@@ -30,10 +50,12 @@ class SeedVR2(Upscaler):
         argv, sys.argv = sys.argv, ["inference_cli.py", "unused.mp4"]
         try:
             import inference_cli as cli
+            from src.data.image.transforms import divisible_crop
 
             self._args = cli.parse_arguments()  # upstream's own defaults
         finally:
             sys.argv = argv
+        pad_with_edges(divisible_crop)
         self._cli = cli
         self._cache: dict = {}
         self._args.dit_model = self.spec.weights[0].filename

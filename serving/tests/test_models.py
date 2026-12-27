@@ -242,6 +242,24 @@ def test_kandinsky_adapter_keeps_order_across_windows(count, scale):
 
 
 @pytest.mark.skipif("VIDEOSERVE_SEEDVR2_DIR" not in os.environ, reason="needs the pinned SeedVR2 checkout")
+def test_seedvr2_pads_with_the_edge_of_the_picture(monkeypatch):
+    import torch
+
+    from videoserve.backends.seedvr2 import SeedVR2
+
+    model = SeedVR2("seedvr2-3b", "unused")
+    monkeypatch.setattr(model, "check_weights", lambda: None)
+    model.load()
+    from src.core.generation_utils import DivisiblePad
+
+    frames = torch.rand(2, 3, 1080, 30, dtype=torch.float16)
+    padded = DivisiblePad((16, 16))(frames)
+    assert padded.shape == (2, 3, 1088, 32) and torch.equal(padded[..., :1080, :30], frames)
+    assert torch.equal(padded[..., 1087, :30], frames[..., 1079, :]) and torch.equal(padded[..., 31], padded[..., 29])
+    assert torch.equal(DivisiblePad((16, 16))(padded), padded)
+
+
+@pytest.mark.skipif("VIDEOSERVE_SEEDVR2_DIR" not in os.environ, reason="needs the pinned SeedVR2 checkout")
 @pytest.mark.parametrize("key", ["seedvr2-3b-q8", "seedvr2-7b-q4"])
 def test_small_seedvr2_weights_are_the_ones_upstream_publishes(key, monkeypatch):
     from videoserve.backends import seedvr2
